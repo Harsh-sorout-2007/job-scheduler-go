@@ -44,3 +44,6 @@ go.work.sum
 # IDE
 .vscode/
 .idea/
+
+# Air generated files
+tmp/
