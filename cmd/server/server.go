@@ -1,10 +1,10 @@
-
 package main
 
 import (
 	"job-scheduler/internal/api/router"
 	"job-scheduler/internal/config"
 	"job-scheduler/internal/store"
+	"log"
 	"log/slog"
 	"net/http"
 	"os"
@@ -16,31 +16,32 @@ func main() {
 	logger := slog.New(handler)
 	slog.SetDefault(logger)
 
-	// Load and validate configuration.
+	// Load configuration.
 	cfg, err := config.Load()
 	if err != nil {
-		logger.Error("Error loading config", "error", err)
-		os.Exit(1)
+		log.Fatal("Error loading config: ", err)
 	}
 
 	// Connect to PostgreSQL.
 	db, err := store.ConnectDB(cfg.DatabaseURL)
 	if err != nil {
-		logger.Error("Error connecting to database", "error", err)
-		os.Exit(1)
+		log.Fatal("Error connecting to database: ", err)
 	}
 	defer db.Close()
 
-	// Configure and start HTTP server.
-	server := &http.Server{
+	// Configure HTTP server.
+	srv := &http.Server{
 		Addr:    cfg.HTTPAddr,
 		Handler: router.New(db),
 	}
 
 	logger.Info("Server listening", "address", cfg.HTTPAddr)
 
-	if err := server.ListenAndServe(); err != nil {
-		logger.Error("Server stopped", "error", err)
-		os.Exit(1)
+	// Start server.
+	if err := srv.ListenAndServe(); err != nil {
+		if err != http.ErrServerClosed {
+			logger.Error("Server stopped", "error", err)
+			os.Exit(1)
+		}
 	}
 }
