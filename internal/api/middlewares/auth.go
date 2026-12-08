@@ -2,6 +2,7 @@ package middlewares
 
 import (
 	"crypto/subtle"
+	"job-scheduler/internal/api/response"
 	"net/http"
 )
 
@@ -13,7 +14,7 @@ func Auth(apiKey string, next http.Handler) http.Handler {
 			[]byte(providedKey),
 			[]byte(apiKey),
 		) != 1 {
-			http.Error(w, "Unauthorized", http.StatusUnauthorized)
+			response.Error(w, http.StatusUnauthorized, "Unauthorized")
 			return
 		}
 

@@ -11,8 +11,8 @@ import (
 func New(db *sql.DB, apiKey string) http.Handler {
 	mux := http.NewServeMux()
 
-	mux.HandleFunc("/healthz", handlers.Health)
-	mux.HandleFunc("/readyz", handlers.Readiness(db))
+	mux.HandleFunc("GET /healthz", handlers.Health)
+	mux.HandleFunc("GET /readyz", handlers.Readiness(db))
 
 	jobMux := http.NewServeMux()
 	registerJobRoutes(jobMux, db)
