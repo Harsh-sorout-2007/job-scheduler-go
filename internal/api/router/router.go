@@ -1,17 +1,23 @@
 package router
 
 import (
-    "database/sql"
-    "net/http"
+	"database/sql"
+	"net/http"
 
-    "job-scheduler/internal/api/handlers"
+	"job-scheduler/internal/api/handlers"
+	"job-scheduler/internal/api/middlewares"
 )
 
-func New(db *sql.DB) http.Handler {
-    mux := http.NewServeMux()
+func New(db *sql.DB, apiKey string) http.Handler {
+	mux := http.NewServeMux()
 
-    mux.HandleFunc("/healthz", handlers.Health)
-    mux.HandleFunc("/readyz", handlers.Readiness(db))
+	mux.HandleFunc("/healthz", handlers.Health)
+	mux.HandleFunc("/readyz", handlers.Readiness(db))
 
-    return mux
+	jobMux := http.NewServeMux()
+	registerJobRoutes(jobMux, db)
+
+	mux.Handle("/api/v1/", middlewares.Auth(apiKey, jobMux))
+
+	return mux
 }

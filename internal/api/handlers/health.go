@@ -1,9 +1,13 @@
 package handlers
 
-import "net/http"
+import (
+	"net/http"
+
+	"job-scheduler/internal/api/response"
+)
 
 func Health(w http.ResponseWriter, r *http.Request) {
-    w.Header().Set("Content-Type", "application/json")
-    w.WriteHeader(http.StatusOK)
-    w.Write([]byte(`{"status":"ok"}`))
+	response.JSON(w, http.StatusOK, map[string]string{
+		"status": "ok",
+	})
 }

@@ -2,22 +2,20 @@ package handlers
 
 import (
 	"database/sql"
-	"log/slog"
 	"net/http"
+
+	"job-scheduler/internal/api/response"
 )
 
 func Readiness(db *sql.DB) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-
-		if err := db.Ping(); err != nil {
-			slog.Error("Database service unavailable", "error", err)
-			w.WriteHeader(http.StatusServiceUnavailable)
-			w.Write([]byte(`{"status":"unavailable"}`))
+		if err := db.PingContext(r.Context()); err != nil {
+			response.Error(w, http.StatusServiceUnavailable, "Database unavailable")
 			return
 		}
 
-		w.WriteHeader(http.StatusOK)
-		w.Write([]byte(`{"status":"ready"}`))
+		response.JSON(w, http.StatusOK, map[string]string{
+			"status": "ready",
+		})
 	}
 }

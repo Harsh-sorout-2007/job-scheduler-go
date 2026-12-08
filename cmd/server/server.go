@@ -32,7 +32,7 @@ func main() {
 	// Configure HTTP server.
 	srv := &http.Server{
 		Addr:    cfg.HTTPAddr,
-		Handler: router.New(db),
+		Handler: router.New(db, cfg.APIKey),
 	}
 
 	logger.Info("Server listening", "address", cfg.HTTPAddr)

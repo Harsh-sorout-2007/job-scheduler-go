@@ -3,6 +3,7 @@ package handlers
 import (
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 )
 
@@ -21,7 +22,7 @@ func TestHealthHandler(t *testing.T) {
 	}
 
 	expectedBody := `{"status":"ok"}`
-	if body := rec.Body.String(); body != expectedBody {
+	if body := strings.TrimSpace(rec.Body.String()); body != expectedBody {
 		t.Errorf("expected body %s, got %s", expectedBody, body)
 	}
 }
