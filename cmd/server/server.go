@@ -1,4 +1,3 @@
-
 package main
 
 import (
@@ -41,7 +40,7 @@ func run(logger *slog.Logger) error {
 
 	srv := &http.Server{
 		Addr:              cfg.HTTPAddr,
-		Handler:           router.New(db, cfg.APIKey),
+		Handler:           router.New(db, cfg.APIKey, cfg.ShellAllowlist),
 		ReadHeaderTimeout: 3 * time.Second,
 		ReadTimeout:       5 * time.Second,
 		WriteTimeout:      10 * time.Second,

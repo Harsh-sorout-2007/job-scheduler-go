@@ -26,4 +26,3 @@ func TestHealthHandler(t *testing.T) {
 		t.Errorf("expected body %s, got %s", expectedBody, body)
 	}
 }
-

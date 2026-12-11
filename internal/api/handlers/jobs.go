@@ -14,14 +14,15 @@ import (
 )
 
 type CreateJobRequest struct {
-	Name          string `json:"name"`
-	Type          string `json:"type"`
-	Kind          string `json:"kind"`
-	ScheduledTime string `json:"scheduled_time"`
-	Cron          string `json:"cron"`
+	Name          string          `json:"name"`
+	Type          string          `json:"type"`
+	Kind          string          `json:"kind"`
+	ScheduledTime string          `json:"scheduled_time"`
+	Cron          string          `json:"cron"`
+	Payload       json.RawMessage `json:"payload"`
 }
 
-func PostJobs(db *sql.DB) http.HandlerFunc {
+func PostJobs(db *sql.DB, allowlist []string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		defer r.Body.Close()
 
@@ -122,6 +123,19 @@ func PostJobs(db *sql.DB) http.HandlerFunc {
 				return
 			}
 		}
+
+		if err := validatePayload(
+			req.Type,
+			req.Payload,
+			allowlist,
+		); err != nil {
+			response.Error(
+				w,
+				http.StatusBadRequest,
+				err.Error(),
+			)
+			return
+		}
 		var runAt *time.Time
 		var cron *string
 
@@ -144,8 +158,6 @@ func PostJobs(db *sql.DB) http.HandlerFunc {
 			RETURNING id
 		`
 
-		payload := json.RawMessage(`{}`)
-
 		var jobID string
 
 		err = db.QueryRowContext(
@@ -153,7 +165,7 @@ func PostJobs(db *sql.DB) http.HandlerFunc {
 			query,
 			req.Name,
 			req.Type,
-			payload,
+			req.Payload,
 			req.Kind,
 			runAt,
 			cron,

@@ -23,8 +23,7 @@ func TestPostJobs_BodyTooLarge(t *testing.T) {
 	req.Header.Set("Content-Type", "application/json")
 
 	rec := httptest.NewRecorder()
-
-	PostJobs(nil).ServeHTTP(rec, req)
+	PostJobs(nil, nil).ServeHTTP(rec, req)
 
 	if rec.Code != http.StatusRequestEntityTooLarge {
 		t.Errorf("expected status 413, got %d", rec.Code)
@@ -38,179 +37,43 @@ func TestPostJobs_Validation(t *testing.T) {
 		body        string
 		wantStatus  int
 	}{
-		{
-			name:        "missing content type",
-			contentType: "",
-			body:        `{}`,
-			wantStatus:  http.StatusUnsupportedMediaType,
-		},
-		{
-			name:        "invalid content type",
-			contentType: "text/plain",
-			body:        `{}`,
-			wantStatus:  http.StatusUnsupportedMediaType,
-		},
-		{
-			name:        "invalid JSON",
-			contentType: "application/json",
-			body:        `{"name":"test", invalid}`,
-			wantStatus:  http.StatusBadRequest,
-		},
-		{
-			name:        "empty body",
-			contentType: "application/json",
-			body:        "",
-			wantStatus:  http.StatusBadRequest,
-		},
-		{
-			name:        "unknown JSON field",
-			contentType: "application/json",
-			body: `{
-				"name":"test",
-				"type":"shell",
-				"kind":"recurring",
-				"cron":"*/5 * * * *",
-				"unknown":123
-			}`,
-			wantStatus: http.StatusBadRequest,
-		},
-		{
-			name:        "multiple JSON objects",
-			contentType: "application/json",
-			body:        `{"name":"job1"} {"name":"job2"}`,
-			wantStatus:  http.StatusBadRequest,
-		},
-		{
-			name:        "trailing invalid data",
-			contentType: "application/json",
-			body:        `{"name":"job1"} invalid`,
-			wantStatus:  http.StatusBadRequest,
-		},
-		{
-			name:        "missing name",
-			contentType: "application/json",
-			body: `{
-				"type":"shell",
-				"kind":"one_off",
-				"scheduled_time":"2027-01-01T10:00:00Z"
-			}`,
-			wantStatus: http.StatusBadRequest,
-		},
-		{
-			name:        "whitespace name",
-			contentType: "application/json",
-			body: `{
-				"name":"   ",
-				"type":"shell",
-				"kind":"recurring",
-				"cron":"*/5 * * * *"
-			}`,
-			wantStatus: http.StatusBadRequest,
-		},
-		{
-			name:        "name too long",
-			contentType: "application/json",
-			body: `{"name":"` + strings.Repeat("a", 256) +
-				`","type":"shell","kind":"recurring",
-				"cron":"*/5 * * * *"}`,
-			wantStatus: http.StatusBadRequest,
-		},
-		{
-			name:        "missing type",
-			contentType: "application/json",
-			body: `{
-				"name":"test",
-				"kind":"one_off",
-				"scheduled_time":"2027-01-01T10:00:00Z"
-			}`,
-			wantStatus: http.StatusBadRequest,
-		},
-		{
-			name:        "missing kind",
-			contentType: "application/json",
-			body: `{
-				"name":"test",
-				"type":"shell",
-				"scheduled_time":"2027-01-01T10:00:00Z"
-			}`,
-			wantStatus: http.StatusBadRequest,
-		},
-		{
-			name:        "invalid type",
-			contentType: "application/json",
-			body: `{
-				"name":"test",
-				"type":"python",
-				"kind":"one_off",
-				"scheduled_time":"2027-01-01T10:00:00Z"
-			}`,
-			wantStatus: http.StatusBadRequest,
-		},
-		{
-			name:        "invalid kind",
-			contentType: "application/json",
-			body: `{
-				"name":"test",
-				"type":"shell",
-				"kind":"daily"
-			}`,
-			wantStatus: http.StatusBadRequest,
-		},
-		{
-			name:        "one_off without scheduled_time",
-			contentType: "application/json",
-			body: `{
-				"name":"test",
-				"type":"shell",
-				"kind":"one_off"
-			}`,
-			wantStatus: http.StatusBadRequest,
-		},
-		{
-			name:        "one_off with cron",
-			contentType: "application/json",
-			body: `{
-				"name":"test",
-				"type":"shell",
-				"kind":"one_off",
-				"scheduled_time":"2027-01-01T10:00:00Z",
-				"cron":"*/5 * * * *"
-			}`,
-			wantStatus: http.StatusBadRequest,
-		},
-		{
-			name:        "recurring without cron",
-			contentType: "application/json",
-			body: `{
-				"name":"test",
-				"type":"shell",
-				"kind":"recurring"
-			}`,
-			wantStatus: http.StatusBadRequest,
-		},
-		{
-			name:        "recurring with scheduled_time",
-			contentType: "application/json",
-			body: `{
-				"name":"test",
-				"type":"shell",
-				"kind":"recurring",
-				"cron":"*/5 * * * *",
-				"scheduled_time":"2027-01-01T10:00:00Z"
-			}`,
-			wantStatus: http.StatusBadRequest,
-		},
-		{
-			name:        "invalid scheduled_time",
-			contentType: "application/json",
-			body: `{
-				"name":"test",
-				"type":"shell",
-				"kind":"one_off",
-				"scheduled_time":"tomorrow"
-			}`,
-			wantStatus: http.StatusBadRequest,
-		},
+		{"missing content type", "", `{}`, 415},
+		{"invalid content type", "text/plain", `{}`, 415},
+		{"invalid JSON", "application/json", `{"name":invalid}`, 400},
+		{"empty body", "application/json", "", 400},
+		{"unknown field", "application/json", `{"unknown":123}`, 400},
+		{"multiple objects", "application/json", `{} {}`, 400},
+		{"trailing data", "application/json", `{} invalid`, 400},
+		{"missing name", "application/json",
+			`{"type":"shell","kind":"one_off","scheduled_time":"2027-01-01T10:00:00Z"}`, 400},
+		{"whitespace name", "application/json",
+			`{"name":"   ","type":"shell","kind":"recurring","cron":"*/5 * * * *"}`, 400},
+		{"name too long", "application/json",
+			`{"name":"` + strings.Repeat("a", 256) + `","type":"shell","kind":"recurring","cron":"*/5 * * * *"}`, 400},
+		{"missing type", "application/json",
+			`{"name":"test","kind":"one_off","scheduled_time":"2027-01-01T10:00:00Z"}`, 400},
+		{"missing kind", "application/json",
+			`{"name":"test","type":"shell"}`, 400},
+		{"invalid type", "application/json",
+			`{"name":"test","type":"python","kind":"one_off","scheduled_time":"2027-01-01T10:00:00Z"}`, 400},
+		{"invalid kind", "application/json",
+			`{"name":"test","type":"shell","kind":"daily"}`, 400},
+		{"missing scheduled time", "application/json",
+			`{"name":"test","type":"shell","kind":"one_off"}`, 400},
+		{"one_off with cron", "application/json",
+			`{"name":"test","type":"shell","kind":"one_off","scheduled_time":"2027-01-01T10:00:00Z","cron":"*/5 * * * *"}`, 400},
+		{"missing cron", "application/json",
+			`{"name":"test","type":"shell","kind":"recurring"}`, 400},
+		{"recurring with scheduled time", "application/json",
+			`{"name":"test","type":"shell","kind":"recurring","cron":"*/5 * * * *","scheduled_time":"2027-01-01T10:00:00Z"}`, 400},
+		{"invalid scheduled time", "application/json",
+			`{"name":"test","type":"shell","kind":"one_off","scheduled_time":"tomorrow"}`, 400},
+		{"missing payload", "application/json",
+			`{"name":"test","type":"shell","kind":"recurring","cron":"*/5 * * * *"}`, 400},
+		{"disallowed command", "application/json",
+			`{"name":"test","type":"shell","kind":"recurring","cron":"*/5 * * * *","payload":{"command":"powershell"}}`, 400},
+		{"invalid HTTP URL", "application/json",
+			`{"name":"test","type":"http","kind":"recurring","cron":"*/5 * * * *","payload":{"method":"GET","url":"hello"}}`, 400},
 	}
 
 	for _, tt := range tests {
@@ -227,7 +90,8 @@ func TestPostJobs_Validation(t *testing.T) {
 
 			rec := httptest.NewRecorder()
 
-			PostJobs(nil).ServeHTTP(rec, req)
+			PostJobs(nil, []string{"git", "whoami"}).
+				ServeHTTP(rec, req)
 
 			if rec.Code != tt.wantStatus {
 				t.Errorf(
@@ -244,18 +108,20 @@ func TestPostJobs_Validation(t *testing.T) {
 func TestPostJobs_Success(t *testing.T) {
 	db, mock, err := sqlmock.New()
 	if err != nil {
-		t.Fatalf("failed to create mock database: %v", err)
+		t.Fatal(err)
 	}
 	defer db.Close()
 
-	scheduledTime := "2027-01-01T10:00:00Z"
-	runAt, _ := time.Parse(time.RFC3339, scheduledTime)
+	runAt, _ := time.Parse(
+		time.RFC3339,
+		"2027-01-01T10:00:00Z",
+	)
 
 	mock.ExpectQuery(`(?s)INSERT INTO jobs .*RETURNING id`).
 		WithArgs(
 			"test-job",
 			"shell",
-			sqlmock.AnyArg(),
+			[]byte(`{"command":"whoami"}`),
 			"one_off",
 			runAt,
 			nil,
@@ -268,7 +134,8 @@ func TestPostJobs_Success(t *testing.T) {
 		"name":"test-job",
 		"type":"shell",
 		"kind":"one_off",
-		"scheduled_time":"2027-01-01T10:00:00Z"
+		"scheduled_time":"2027-01-01T10:00:00Z",
+		"payload":{"command":"whoami"}
 	}`
 
 	req := httptest.NewRequest(
@@ -278,43 +145,39 @@ func TestPostJobs_Success(t *testing.T) {
 	)
 
 	req.Header.Set("Content-Type", "application/json")
-
 	rec := httptest.NewRecorder()
 
-	PostJobs(db).ServeHTTP(rec, req)
+	PostJobs(db, []string{"whoami"}).ServeHTTP(rec, req)
 
 	if rec.Code != http.StatusCreated {
-		t.Errorf("expected status 201, got %d. Body: %s",
+		t.Errorf("expected 201, got %d: %s",
 			rec.Code, rec.Body.String())
 	}
 
 	if !strings.Contains(rec.Body.String(), `"id":"job-123"`) {
-		t.Errorf("expected job ID in response, got %s",
-			rec.Body.String())
+		t.Errorf("missing job ID: %s", rec.Body.String())
 	}
 
 	if err := mock.ExpectationsWereMet(); err != nil {
-		t.Errorf("unfulfilled expectations: %v", err)
+		t.Error(err)
 	}
 }
 
 func TestPostJobs_RecurringSuccess(t *testing.T) {
 	db, mock, err := sqlmock.New()
 	if err != nil {
-		t.Fatalf("failed to create mock database: %v", err)
+		t.Fatal(err)
 	}
 	defer db.Close()
-
-	cron := "*/5 * * * *"
 
 	mock.ExpectQuery(`(?s)INSERT INTO jobs .*RETURNING id`).
 		WithArgs(
 			"recurring-job",
-			"shell",
-			sqlmock.AnyArg(),
+			"http",
+			[]byte(`{"method":"GET","url":"https://example.com"}`),
 			"recurring",
 			nil,
-			cron,
+			"*/5 * * * *",
 		).
 		WillReturnRows(
 			sqlmock.NewRows([]string{"id"}).AddRow("job-456"),
@@ -322,9 +185,10 @@ func TestPostJobs_RecurringSuccess(t *testing.T) {
 
 	body := `{
 		"name":"recurring-job",
-		"type":"shell",
+		"type":"http",
 		"kind":"recurring",
-		"cron":"*/5 * * * *"
+		"cron":"*/5 * * * *",
+		"payload":{"method":"GET","url":"https://example.com"}
 	}`
 
 	req := httptest.NewRequest(
@@ -334,30 +198,28 @@ func TestPostJobs_RecurringSuccess(t *testing.T) {
 	)
 
 	req.Header.Set("Content-Type", "application/json; charset=utf-8")
-
 	rec := httptest.NewRecorder()
 
-	PostJobs(db).ServeHTTP(rec, req)
+	PostJobs(db, nil).ServeHTTP(rec, req)
 
 	if rec.Code != http.StatusCreated {
-		t.Errorf("expected status 201, got %d. Body: %s",
+		t.Errorf("expected 201, got %d: %s",
 			rec.Code, rec.Body.String())
 	}
 
 	if !strings.Contains(rec.Body.String(), `"id":"job-456"`) {
-		t.Errorf("expected job ID in response, got %s",
-			rec.Body.String())
+		t.Errorf("missing job ID: %s", rec.Body.String())
 	}
 
 	if err := mock.ExpectationsWereMet(); err != nil {
-		t.Errorf("unfulfilled expectations: %v", err)
+		t.Error(err)
 	}
 }
 
 func TestPostJobs_DatabaseError(t *testing.T) {
 	db, mock, err := sqlmock.New()
 	if err != nil {
-		t.Fatalf("failed to create mock database: %v", err)
+		t.Fatal(err)
 	}
 	defer db.Close()
 
@@ -370,7 +232,7 @@ func TestPostJobs_DatabaseError(t *testing.T) {
 		WithArgs(
 			"test-job",
 			"shell",
-			sqlmock.AnyArg(),
+			[]byte(`{"command":"whoami"}`),
 			"one_off",
 			runAt,
 			nil,
@@ -381,7 +243,8 @@ func TestPostJobs_DatabaseError(t *testing.T) {
 		"name":"test-job",
 		"type":"shell",
 		"kind":"one_off",
-		"scheduled_time":"2027-01-01T10:00:00Z"
+		"scheduled_time":"2027-01-01T10:00:00Z",
+		"payload":{"command":"whoami"}
 	}`
 
 	req := httptest.NewRequest(
@@ -391,25 +254,24 @@ func TestPostJobs_DatabaseError(t *testing.T) {
 	)
 
 	req.Header.Set("Content-Type", "application/json")
-
 	rec := httptest.NewRecorder()
 
-	PostJobs(db).ServeHTTP(rec, req)
+	PostJobs(db, []string{"whoami"}).ServeHTTP(rec, req)
 
 	if rec.Code != http.StatusInternalServerError {
-		t.Errorf("expected status 500, got %d. Body: %s",
+		t.Errorf("expected 500, got %d: %s",
 			rec.Code, rec.Body.String())
 	}
 
 	if err := mock.ExpectationsWereMet(); err != nil {
-		t.Errorf("unfulfilled expectations: %v", err)
+		t.Error(err)
 	}
 }
 
 func TestPostJobs_NoReturnedID(t *testing.T) {
 	db, mock, err := sqlmock.New()
 	if err != nil {
-		t.Fatalf("failed to create mock database: %v", err)
+		t.Fatal(err)
 	}
 	defer db.Close()
 
@@ -422,20 +284,19 @@ func TestPostJobs_NoReturnedID(t *testing.T) {
 		WithArgs(
 			"test-job",
 			"shell",
-			sqlmock.AnyArg(),
+			[]byte(`{"command":"whoami"}`),
 			"one_off",
 			runAt,
 			nil,
 		).
-		WillReturnRows(
-			sqlmock.NewRows([]string{"id"}),
-		)
+		WillReturnRows(sqlmock.NewRows([]string{"id"}))
 
 	body := `{
 		"name":"test-job",
 		"type":"shell",
 		"kind":"one_off",
-		"scheduled_time":"2027-01-01T10:00:00Z"
+		"scheduled_time":"2027-01-01T10:00:00Z",
+		"payload":{"command":"whoami"}
 	}`
 
 	req := httptest.NewRequest(
@@ -445,17 +306,16 @@ func TestPostJobs_NoReturnedID(t *testing.T) {
 	)
 
 	req.Header.Set("Content-Type", "application/json")
-
 	rec := httptest.NewRecorder()
 
-	PostJobs(db).ServeHTTP(rec, req)
+	PostJobs(db, []string{"whoami"}).ServeHTTP(rec, req)
 
 	if rec.Code != http.StatusInternalServerError {
-		t.Errorf("expected status 500, got %d. Body: %s",
+		t.Errorf("expected 500, got %d: %s",
 			rec.Code, rec.Body.String())
 	}
 
 	if err := mock.ExpectationsWereMet(); err != nil {
-		t.Errorf("unfulfilled expectations: %v", err)
+		t.Error(err)
 	}
 }

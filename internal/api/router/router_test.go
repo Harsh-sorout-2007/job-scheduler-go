@@ -7,7 +7,7 @@ import (
 )
 
 func TestHealthRouteRejectsPost(t *testing.T) {
-	handler := New(nil, "test-key")
+	handler := New(nil, "test-key", nil)
 
 	req := httptest.NewRequest(http.MethodPost, "/healthz", nil)
 	rec := httptest.NewRecorder()
