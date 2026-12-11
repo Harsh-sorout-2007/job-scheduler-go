@@ -1,12 +1,13 @@
+
 package main
 
 import (
 	"context"
 	"errors"
+	"fmt"
 	"job-scheduler/internal/api/router"
 	"job-scheduler/internal/config"
 	"job-scheduler/internal/store"
-	"log"
 	"log/slog"
 	"net/http"
 	"os"
@@ -16,63 +17,75 @@ import (
 )
 
 func main() {
-	// Initialize structured JSON logging.
 	handler := slog.NewJSONHandler(os.Stdout, nil)
 	logger := slog.New(handler)
 	slog.SetDefault(logger)
 
-	// Load configuration.
+	if err := run(logger); err != nil {
+		logger.Error("Application failed", "error", err)
+		os.Exit(1)
+	}
+}
+
+func run(logger *slog.Logger) error {
 	cfg, err := config.Load()
 	if err != nil {
-		log.Fatal("Error loading config: ", err)
+		return fmt.Errorf("loading config: %w", err)
 	}
 
-	// Connect to PostgreSQL.
 	db, err := store.ConnectDB(cfg.DatabaseURL)
 	if err != nil {
-		log.Fatal("Error connecting to database: ", err)
+		return fmt.Errorf("connecting to database: %w", err)
 	}
 	defer db.Close()
 
-	// Configure HTTP server.
 	srv := &http.Server{
-		Addr:         cfg.HTTPAddr,
-		Handler:      router.New(db, cfg.APIKey),
-		ReadTimeout:  5 * time.Second,
-		WriteTimeout: 10 * time.Second,
-		IdleTimeout:  60 * time.Second,
+		Addr:              cfg.HTTPAddr,
+		Handler:           router.New(db, cfg.APIKey),
+		ReadHeaderTimeout: 3 * time.Second,
+		ReadTimeout:       5 * time.Second,
+		WriteTimeout:      10 * time.Second,
+		IdleTimeout:       60 * time.Second,
 	}
 
-	// Listen for termination signals.
 	stop := make(chan os.Signal, 1)
 	signal.Notify(stop, os.Interrupt, syscall.SIGTERM)
 	defer signal.Stop(stop)
 
-	// Start server in a separate goroutine.
-	go func() {
-		logger.Info("Server listening", "address", cfg.HTTPAddr)
+	serverErr := make(chan error, 1)
 
-		if err = srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			logger.Error("Server failed", "error", err)
-			os.Exit(1)
-		}
+	go func() {
+		logger.Info("Starting server", "address", cfg.HTTPAddr)
+		serverErr <- srv.ListenAndServe()
 	}()
 
-	// Wait until a termination signal is received.
-	<-stop
-	logger.Info("ShutDown signal received")
+	select {
+	case err := <-serverErr:
+		if !errors.Is(err, http.ErrServerClosed) {
+			return fmt.Errorf("HTTP server: %w", err)
+		}
+		return nil
 
-	// Give ongoing requests time to finish.
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	case sig := <-stop:
+		logger.Info("Shutdown signal received", "signal", sig.String())
+	}
+
+	ctx, cancel := context.WithTimeout(
+		context.Background(),
+		cfg.ShutdownTimeout,
+	)
 	defer cancel()
 
-	if err = srv.Shutdown(ctx); err != nil {
+	if err := srv.Shutdown(ctx); err != nil {
 		logger.Error("Graceful shutdown failed", "error", err)
 
 		if closeErr := srv.Close(); closeErr != nil {
 			logger.Error("Server close failed", "error", closeErr)
 		}
+
+		return fmt.Errorf("shutting down server: %w", err)
 	}
 
-	logger.Info("Server Stopped")
+	logger.Info("Server stopped")
+	return nil
 }

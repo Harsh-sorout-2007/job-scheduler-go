@@ -6,9 +6,11 @@ import (
 	"errors"
 	"io"
 	"job-scheduler/internal/api/response"
+	"mime"
 	"net/http"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 type CreateJobRequest struct {
@@ -23,24 +25,57 @@ func PostJobs(db *sql.DB) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		defer r.Body.Close()
 
-		var req CreateJobRequest
+		mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
 
-		r.Body=http.MaxBytesReader(w,r.Body,1<<20)
-
-		body, err := io.ReadAll(r.Body)
-		if err != nil {
-			var maxBytesReader *http.MaxBytesError
-			if errors.As(err,&maxBytesReader){
-				response.Error(w, http.StatusRequestEntityTooLarge, "Request Body too large")
-				return
-			}
-			response.Error(w, http.StatusBadRequest, "Unable to read request body")
+		if err != nil || mediaType != "application/json" {
+			response.Error(w, http.StatusUnsupportedMediaType, "Content-Type must be application/json")
 			return
 		}
 
-		err = json.Unmarshal(body, &req)
-		if err != nil {
-			response.Error(w, http.StatusBadRequest, "Invalid JSON Body")
+		var req CreateJobRequest
+
+		r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
+
+		decoder := json.NewDecoder(r.Body)
+		decoder.DisallowUnknownFields()
+
+		if err := decoder.Decode(&req); err != nil {
+			var maxBytesError *http.MaxBytesError
+
+			if errors.As(err, &maxBytesError) {
+				response.Error(
+					w,
+					http.StatusRequestEntityTooLarge,
+					"Request body too large",
+				)
+				return
+			}
+
+			response.Error(
+				w,
+				http.StatusBadRequest,
+				"Invalid JSON body",
+			)
+			return
+		}
+
+		if err := decoder.Decode(&struct{}{}); err != io.EOF {
+			var maxBytesError *http.MaxBytesError
+
+			if errors.As(err, &maxBytesError) {
+				response.Error(
+					w,
+					http.StatusRequestEntityTooLarge,
+					"Request body too large",
+				)
+				return
+			}
+
+			response.Error(
+				w,
+				http.StatusBadRequest,
+				"Request must contain a single JSON object",
+			)
 			return
 		}
 
@@ -54,6 +89,15 @@ func PostJobs(db *sql.DB) http.HandlerFunc {
 		req.Name = strings.TrimSpace(req.Name)
 		req.Type = strings.TrimSpace(req.Type)
 		req.Kind = strings.TrimSpace(req.Kind)
+
+		if utf8.RuneCountInString(req.Name) > 255 {
+			response.Error(
+				w,
+				http.StatusBadRequest,
+				"Name must not exceed 255 characters",
+			)
+			return
+		}
 
 		if req.Type != "shell" && req.Type != "http" {
 			response.Error(w, http.StatusBadRequest, "type must be shell or http")
