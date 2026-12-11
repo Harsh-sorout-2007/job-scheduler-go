@@ -3,6 +3,8 @@ package handlers
 import (
 	"database/sql"
 	"encoding/json"
+	"errors"
+	"io"
 	"job-scheduler/internal/api/response"
 	"net/http"
 	"strings"
@@ -19,12 +21,26 @@ type CreateJobRequest struct {
 
 func PostJobs(db *sql.DB) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		defer r.Body.Close()
 
 		var req CreateJobRequest
 
-		err := json.NewDecoder(r.Body).Decode(&req)
+		r.Body=http.MaxBytesReader(w,r.Body,1<<20)
+
+		body, err := io.ReadAll(r.Body)
 		if err != nil {
-			response.Error(w, http.StatusBadRequest, "Invalid Body")
+			var maxBytesReader *http.MaxBytesError
+			if errors.As(err,&maxBytesReader){
+				response.Error(w, http.StatusRequestEntityTooLarge, "Request Body too large")
+				return
+			}
+			response.Error(w, http.StatusBadRequest, "Unable to read request body")
+			return
+		}
+
+		err = json.Unmarshal(body, &req)
+		if err != nil {
+			response.Error(w, http.StatusBadRequest, "Invalid JSON Body")
 			return
 		}
 
