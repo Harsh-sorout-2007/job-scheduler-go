@@ -7,6 +7,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/joho/godotenv"
 )
 
 type Config struct {
@@ -26,6 +28,7 @@ type Config struct {
 }
 
 func Load() (Config, error) {
+	_ = godotenv.Load()
 	databaseURL := os.Getenv("DATABASE_URL")
 	apiKey := os.Getenv("API_KEY")
 	if databaseURL == "" {

@@ -19,5 +19,6 @@ func New(db *sql.DB, apiKey string) http.Handler {
 
 	mux.Handle("/api/v1/", middlewares.Auth(apiKey, jobMux))
 
-	return mux
+	return middlewares.Recovery(
+		middlewares.RequestID(middlewares.Logging(mux)))	
 }
