@@ -11,6 +11,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	jobcron "job-scheduler/internal/cron"
 )
 
 type CreateJobRequest struct {
@@ -19,6 +21,7 @@ type CreateJobRequest struct {
 	Kind          string          `json:"kind"`
 	ScheduledTime string          `json:"scheduled_time"`
 	Cron          string          `json:"cron"`
+	Timezone      string          `json:"timezone"`
 	Payload       json.RawMessage `json:"payload"`
 }
 
@@ -138,25 +141,66 @@ func PostJobs(db *sql.DB, allowlist []string) http.HandlerFunc {
 		}
 		var runAt *time.Time
 		var cron *string
+		var nextRunAt *time.Time
+
+		timezone := strings.TrimSpace(req.Timezone)
+
+		if timezone == "" {
+			timezone = "UTC"
+		}
 
 		if req.Kind == "one_off" {
-			t, err := time.Parse(time.RFC3339, req.ScheduledTime)
-			if err != nil {
-				response.Error(w, http.StatusBadRequest, "scheduled_time must be RFC3339 format")
+			if strings.TrimSpace(req.Timezone) != "" {
+				response.Error(
+					w,
+					http.StatusBadRequest,
+					"timezone is only supported for recurring jobs",
+				)
 				return
 			}
+
+			t, err := time.Parse(
+				time.RFC3339,
+				req.ScheduledTime,
+			)
+
+			if err != nil {
+				response.Error(
+					w,
+					http.StatusBadRequest,
+					"scheduled_time must be RFC3339 format",
+				)
+				return
+			}
+
+			t = t.UTC()
 			runAt = &t
 		}
 
 		if req.Kind == "recurring" {
-			cron = &req.Cron
-		}
+			req.Cron = strings.TrimSpace(req.Cron)
 
-		query := `
-			INSERT INTO jobs (name, type, payload, kind, run_at, cron)
-			VALUES ($1, $2, $3, $4, $5, $6)
-			RETURNING id
-		`
+			next, err := jobcron.NextRun(
+				req.Cron,
+				timezone,
+				time.Now(),
+			)
+
+			if err != nil {
+				response.Error(
+					w,
+					http.StatusBadRequest,
+					err.Error(),
+				)
+				return
+			}
+
+			cron = &req.Cron
+			nextRunAt = &next
+		}
+		query := `INSERT INTO jobs (name,type,payload,kind,run_at,cron,timezone,next_run_at)
+				  VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+				  RETURNING id`
 
 		var jobID string
 
@@ -169,6 +213,8 @@ func PostJobs(db *sql.DB, allowlist []string) http.HandlerFunc {
 			req.Kind,
 			runAt,
 			cron,
+			timezone,
+			nextRunAt,
 		).Scan(&jobID)
 
 		if err != nil {
