@@ -16,13 +16,21 @@ import (
 )
 
 type CreateJobRequest struct {
-	Name          string          `json:"name"`
-	Type          string          `json:"type"`
-	Kind          string          `json:"kind"`
-	ScheduledTime string          `json:"scheduled_time"`
-	Cron          string          `json:"cron"`
-	Timezone      string          `json:"timezone"`
-	Payload       json.RawMessage `json:"payload"`
+	Name               string          `json:"name"`
+	Type               string          `json:"type"`
+	Kind               string          `json:"kind"`
+	ScheduledTime      string          `json:"scheduled_time"`
+	Cron               string          `json:"cron"`
+	Timezone           string          `json:"timezone"`
+	Payload            json.RawMessage `json:"payload"`
+	DelaySeconds       *int64          `json:"delay_seconds"`
+	Priority           int16           `json:"priority"`
+	MaxAttempts        int16           `json:"max_attempts"`
+	TimeoutSeconds     int             `json:"timeout_seconds"`
+	BackoffBaseSeconds int32           `json:"backoff_base_seconds"`
+	BackoffMaxSeconds  int32           `json:"backoff_max_seconds"`
+	MisfirePolicy      string          `json:"misfire_policy"`
+	AllowOverlap       bool            `json:"allow_overlap"`
 }
 
 func PostJobs(db *sql.DB, allowlist []string) http.HandlerFunc {
@@ -36,7 +44,15 @@ func PostJobs(db *sql.DB, allowlist []string) http.HandlerFunc {
 			return
 		}
 
-		var req CreateJobRequest
+		req := CreateJobRequest{
+			Priority:           5,
+			MaxAttempts:        3,
+			TimeoutSeconds:     60,
+			BackoffBaseSeconds: 5,
+			BackoffMaxSeconds:  3600,
+			MisfirePolicy:      "run_once",
+			AllowOverlap:       false,
+		}
 
 		r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
 
@@ -113,32 +129,47 @@ func PostJobs(db *sql.DB, allowlist []string) http.HandlerFunc {
 			return
 		}
 
+		req.ScheduledTime = strings.TrimSpace(req.ScheduledTime)
+		req.Cron = strings.TrimSpace(req.Cron)
+
 		if req.Kind == "one_off" {
-			if req.ScheduledTime == "" || req.Cron != "" {
-				response.Error(w, http.StatusBadRequest, "one_off jobs require scheduled_time and must not have cron")
+			hasScheduledTime := req.ScheduledTime != ""
+			hasDelay := req.DelaySeconds != nil
+
+			if hasScheduledTime == hasDelay || req.Cron != "" {
+				response.Error(
+					w,
+					http.StatusBadRequest,
+					"one_off jobs require either scheduled_time or delay_seconds and must not have cron",
+				)
 				return
 			}
 		}
 
 		if req.Kind == "recurring" {
-			if req.Cron == "" || req.ScheduledTime != "" {
-				response.Error(w, http.StatusBadRequest, "recurring jobs require cron and must not have scheduled_time")
+			if req.Cron == "" ||
+				req.ScheduledTime != "" ||
+				req.DelaySeconds != nil {
+
+				response.Error(
+					w,
+					http.StatusBadRequest,
+					"recurring jobs require cron and must not have scheduled_time or delay_seconds",
+				)
 				return
 			}
 		}
 
-		if err := validatePayload(
-			req.Type,
-			req.Payload,
-			allowlist,
-		); err != nil {
-			response.Error(
-				w,
-				http.StatusBadRequest,
-				err.Error(),
-			)
+		if err := validatePayload(req.Type, req.Payload, allowlist); err != nil {
+			response.Error(w, http.StatusBadRequest, err.Error())
 			return
 		}
+
+		if err := validateJobSettings(req); err != nil {
+			response.Error(w, http.StatusBadRequest, err.Error())
+			return
+		}
+
 		var runAt *time.Time
 		var cron *string
 		var nextRunAt *time.Time
@@ -150,6 +181,7 @@ func PostJobs(db *sql.DB, allowlist []string) http.HandlerFunc {
 		}
 
 		if req.Kind == "one_off" {
+
 			if strings.TrimSpace(req.Timezone) != "" {
 				response.Error(
 					w,
@@ -159,22 +191,45 @@ func PostJobs(db *sql.DB, allowlist []string) http.HandlerFunc {
 				return
 			}
 
-			t, err := time.Parse(
-				time.RFC3339,
-				req.ScheduledTime,
-			)
+			if req.DelaySeconds != nil {
 
-			if err != nil {
-				response.Error(
-					w,
-					http.StatusBadRequest,
-					"scheduled_time must be RFC3339 format",
+				const maxDelaySeconds = int64(1<<63-1) / int64(time.Second)
+
+				if *req.DelaySeconds < 0 ||
+					*req.DelaySeconds > maxDelaySeconds {
+					response.Error(
+						w,
+						http.StatusBadRequest,
+						"delay_seconds is out of range",
+					)
+					return
+				}
+
+				t := time.Now().UTC().Add(
+					time.Duration(*req.DelaySeconds) * time.Second,
 				)
-				return
-			}
 
-			t = t.UTC()
-			runAt = &t
+				runAt = &t
+
+			} else {
+
+				t, err := time.Parse(
+					time.RFC3339,
+					req.ScheduledTime,
+				)
+
+				if err != nil {
+					response.Error(
+						w,
+						http.StatusBadRequest,
+						"scheduled_time must be RFC3339 format",
+					)
+					return
+				}
+
+				t = t.UTC()
+				runAt = &t
+			}
 		}
 
 		if req.Kind == "recurring" {
@@ -198,9 +253,21 @@ func PostJobs(db *sql.DB, allowlist []string) http.HandlerFunc {
 			cron = &req.Cron
 			nextRunAt = &next
 		}
-		query := `INSERT INTO jobs (name,type,payload,kind,run_at,cron,timezone,next_run_at)
-				  VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-				  RETURNING id`
+		query := `
+   		 INSERT INTO jobs (
+         name, type, payload, kind, run_at,
+         cron, timezone, next_run_at, priority,
+         max_attempts, timeout_seconds,
+         backoff_base_seconds, backoff_max_seconds,
+         misfire_policy, allow_overlap
+    	 )
+    	 VALUES (
+         $1, $2, $3, $4, $5,
+         $6, $7, $8, $9, $10,
+         $11, $12, $13, $14, $15
+    	 )
+    	 RETURNING id
+		`
 
 		var jobID string
 
@@ -215,6 +282,13 @@ func PostJobs(db *sql.DB, allowlist []string) http.HandlerFunc {
 			cron,
 			timezone,
 			nextRunAt,
+			req.Priority,
+			req.MaxAttempts,
+			req.TimeoutSeconds,
+			req.BackoffBaseSeconds,
+			req.BackoffMaxSeconds,
+			req.MisfirePolicy,
+			req.AllowOverlap,
 		).Scan(&jobID)
 
 		if err != nil {

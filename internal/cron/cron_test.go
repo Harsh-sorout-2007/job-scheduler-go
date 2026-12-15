@@ -99,6 +99,8 @@ func TestNextRun_InvalidInput(t *testing.T) {
 		{"impossible date", "0 9 31 2 *", "UTC"},
 		{"cron descriptor", "@daily", "UTC"},
 		{"inline timezone", "CRON_TZ=UTC 0 9 * * *", "UTC"},
+		{"malformed timezone prefix with tabs", "TZ=UTC\t0\t9\t*\t*", "UTC"},
+		{"malformed cron timezone prefix with tabs", "CRON_TZ=UTC\t0\t9\t*\t*", "UTC"},
 	}
 
 	for _, tt := range tests {

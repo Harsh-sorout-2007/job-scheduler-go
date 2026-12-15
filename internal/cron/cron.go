@@ -17,7 +17,8 @@ func NextRun(expression string, timeZone string, from time.Time) (time.Time, err
 		return time.Time{}, fmt.Errorf("cron must contain exactly five field")
 	}
 
-	if strings.Contains(expression, "Tz=") {
+	if strings.HasPrefix(expression, "TZ=") ||
+		strings.HasPrefix(expression, "CRON_TZ=") {
 		return time.Time{}, fmt.Errorf("timezone must be provided separately")
 	}
 

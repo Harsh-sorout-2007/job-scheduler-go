@@ -141,6 +141,7 @@ func TestPostJobs_Success(t *testing.T) {
 			nil,
 			"UTC",
 			nil,
+			5, 3, 60, 5, 3600, "run_once", false,
 		).
 		WillReturnRows(
 			sqlmock.NewRows([]string{"id"}).AddRow("job-123"),
@@ -207,6 +208,7 @@ func TestPostJobs_RecurringSuccess(t *testing.T) {
 					"0 9 * * *",
 					tt.wantZone,
 					futureTime{},
+					5, 3, 60, 5, 3600, "run_once", false,
 				).
 				WillReturnRows(
 					sqlmock.NewRows([]string{"id"}).AddRow("job-456"),
@@ -270,6 +272,7 @@ func TestPostJobs_DatabaseError(t *testing.T) {
 			nil,
 			"UTC",
 			nil,
+			5, 3, 60, 5, 3600, "run_once", false,
 		).
 		WillReturnError(errors.New("database insertion failed"))
 
@@ -324,6 +327,7 @@ func TestPostJobs_NoReturnedID(t *testing.T) {
 			nil,
 			"UTC",
 			nil,
+			5, 3, 60, 5, 3600, "run_once", false,
 		).
 		WillReturnRows(sqlmock.NewRows([]string{"id"}))
 
@@ -353,5 +357,130 @@ func TestPostJobs_NoReturnedID(t *testing.T) {
 
 	if err := mock.ExpectationsWereMet(); err != nil {
 		t.Error(err)
+	}
+}
+
+func TestPostJobs_SettingsAndDelayValidation(t *testing.T) {
+	const base = `{"name":"settings-test","type":"http","payload":{"method":"GET","url":"https://example.com"}`
+	tests := []struct {
+		name   string
+		fields string
+	}{
+		{"priority below zero", `,"kind":"one_off","delay_seconds":0,"priority":-1}`},
+		{"priority above nine", `,"kind":"one_off","delay_seconds":0,"priority":10}`},
+		{"zero attempts", `,"kind":"one_off","delay_seconds":0,"max_attempts":0}`},
+		{"too many attempts", `,"kind":"one_off","delay_seconds":0,"max_attempts":21}`},
+		{"zero timeout", `,"kind":"one_off","delay_seconds":0,"timeout_seconds":0}`},
+		{"timeout too large", `,"kind":"one_off","delay_seconds":0,"timeout_seconds":3601}`},
+		{"zero backoff base", `,"kind":"one_off","delay_seconds":0,"backoff_base_seconds":0}`},
+		{"backoff base too large", `,"kind":"one_off","delay_seconds":0,"backoff_base_seconds":3601,"backoff_max_seconds":4000}`},
+		{"max backoff below base", `,"kind":"one_off","delay_seconds":0,"backoff_base_seconds":5,"backoff_max_seconds":4}`},
+		{"max exceeds postgres integer", `,"kind":"one_off","delay_seconds":0,"backoff_max_seconds":2147483648}`},
+		{"invalid misfire", `,"kind":"recurring","cron":"0 9 * * *","misfire_policy":"catch_up"}`},
+		{"negative delay", `,"kind":"one_off","delay_seconds":-1}`},
+		{"delay overflows duration", `,"kind":"one_off","delay_seconds":9223372037}`},
+		{"delay with scheduled time", `,"kind":"one_off","delay_seconds":0,"scheduled_time":"2027-01-01T10:00:00Z"}`},
+		{"delay with recurring", `,"kind":"recurring","cron":"0 9 * * *","delay_seconds":0}`},
+		{"delay with cron", `,"kind":"one_off","delay_seconds":30,"cron":"0 9 * * *"}`},
+		{"delay with timezone", `,"kind":"one_off","delay_seconds":30,"timezone":"Asia/Kolkata"}`},
+		{"fractional delay", `,"kind":"one_off","delay_seconds":1.5}`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodPost, "/api/v1/jobs", strings.NewReader(base+tt.fields))
+			req.Header.Set("Content-Type", "application/json")
+			rec := httptest.NewRecorder()
+			PostJobs(nil, nil).ServeHTTP(rec, req)
+			if rec.Code != http.StatusBadRequest {
+				t.Fatalf("expected 400, got %d: %s", rec.Code, rec.Body.String())
+			}
+		})
+	}
+}
+
+type delayTime struct {
+	earliest time.Time
+	latest   time.Time
+}
+
+func (d *delayTime) Match(v driver.Value) bool {
+	got, ok := v.(time.Time)
+	return ok && got.Location() == time.UTC &&
+		!got.Before(d.earliest) && !got.After(d.latest)
+}
+
+func TestPostJobs_DelaySuccess(t *testing.T) {
+	for _, tt := range []struct {
+		name     string
+		body     string
+		delay    time.Duration
+		priority int
+	}{
+		{"immediate", `{"name":"delay-job","type":"http","kind":"one_off","delay_seconds":0,"priority":0,"payload":{"method":"GET","url":"https://example.com"}}`, 0, 0},
+		{"delayed", `{"name":"delay-job","type":"http","kind":"one_off","delay_seconds":30,"payload":{"method":"GET","url":"https://example.com"}}`, 30 * time.Second, 5},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			db, mock, err := sqlmock.New()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer db.Close()
+			now := time.Now()
+			matcher := &delayTime{earliest: now.Add(tt.delay), latest: now.Add(tt.delay + 5*time.Second)}
+			mock.ExpectQuery(`(?s)INSERT INTO jobs .*RETURNING id`).
+				WithArgs("delay-job", "http", []byte(`{"method":"GET","url":"https://example.com"}`),
+					"one_off", matcher, nil, "UTC", nil,
+					tt.priority, 3, 60, 5, 3600, "run_once", false).
+				WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow("job-delay"))
+
+			req := httptest.NewRequest(http.MethodPost, "/api/v1/jobs", strings.NewReader(tt.body))
+			req.Header.Set("Content-Type", "application/json")
+			rec := httptest.NewRecorder()
+			PostJobs(db, nil).ServeHTTP(rec, req)
+			if rec.Code != http.StatusCreated {
+				t.Fatalf("expected 201, got %d: %s", rec.Code, rec.Body.String())
+			}
+			if err := mock.ExpectationsWereMet(); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
+func TestPostJobs_CustomSettings(t *testing.T) {
+	db, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	mock.ExpectQuery(`(?s)INSERT INTO jobs .*RETURNING id`).
+		WithArgs("custom-job", "http", []byte(`{"method":"GET","url":"https://example.com"}`),
+			"recurring", nil, "0 9 * * *", "Asia/Kolkata", futureTime{},
+			9, 20, 3600, 3600, 7200, "skip", true).
+		WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow("job-custom"))
+	body := `{
+		"name":"custom-job",
+		"type":"http",
+		"kind":"recurring",
+		"cron":"0 9 * * *",
+		"timezone":"Asia/Kolkata",
+		"payload":{"method":"GET","url":"https://example.com"},
+		"priority":9,
+		"max_attempts":20,
+		"timeout_seconds":3600,
+		"backoff_base_seconds":3600,
+		"backoff_max_seconds":7200,
+		"misfire_policy":"skip",
+		"allow_overlap":true
+	}`
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/jobs", strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	PostJobs(db, nil).ServeHTTP(rec, req)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("expected 201, got %d: %s", rec.Code, rec.Body.String())
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
 	}
 }
