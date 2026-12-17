@@ -81,10 +81,6 @@ func (s *Store) CreateJob(
 		return "", false, err
 	}
 
-	if err != nil {
-		return "", false, err
-	}
-
 	if job.Kind == "one_off" {
 		runQuery := `
 		INSERT INTO runs (
@@ -114,4 +110,149 @@ func (s *Store) CreateJob(
 	}
 
 	return jobID, true, nil
+}
+
+func (s *Store) GetJob(
+	ctx context.Context,
+	id string,
+) (models.Job, error) {
+	query := `
+		SELECT
+		 id,
+		 name,
+		 type,
+		 payload,
+		 kind,
+		 run_at,
+		 cron,
+		 timezone,
+		 next_run_at,
+		 priority,
+		 max_attempts,
+		 timeout_seconds,
+		 backoff_base_seconds,
+		 backoff_max_seconds,
+		 misfire_policy,
+		 allow_overlap,
+		 status,
+		 idempotency_key,
+	  	 created_at,
+		 updated_at
+		FROM jobs
+		WHERE id=$1
+	`
+
+	var job models.Job
+	err := s.db.QueryRowContext(ctx, query, id).Scan(
+		&job.ID,
+		&job.Name,
+		&job.Type,
+		&job.Payload,
+		&job.Kind,
+		&job.RunAt,
+		&job.Cron,
+		&job.Timezone,
+		&job.NextRunAt,
+		&job.Priority,
+		&job.MaxAttempts,
+		&job.TimeoutSeconds,
+		&job.BackoffBaseSeconds,
+		&job.BackoffMaxSeconds,
+		&job.MisfirePolicy,
+		&job.AllowOverlap,
+		&job.Status,
+		&job.IdempotencyKey,
+		&job.CreatedAt,
+		&job.UpdatedAt,
+	)
+
+	if err != nil {
+		return models.Job{}, err
+	}
+
+	return job, nil
+}
+
+func (s *Store) ListJobs(
+	ctx context.Context,
+	status string,
+	jobType string,
+	limit int,
+	offset int,
+) ([]models.Job, error) {
+	query := `
+		SELECT
+		 id,
+		 name,
+		 type,
+		 payload,
+		 kind,
+		 run_at,
+		 cron,
+		 timezone,
+		 next_run_at,
+		 priority,
+		 max_attempts,
+		 timeout_seconds,
+		 backoff_base_seconds,
+		 backoff_max_seconds,
+		 misfire_policy,
+		 allow_overlap,
+		 status,
+		 idempotency_key,
+		 created_at,
+		 updated_at
+		FROM jobs
+		WHERE ($1='' OR status=$1)
+		 AND ($2='' OR type=$2)
+		ORDER BY created_at DESC , id DESC
+		LIMIT $3 OFFSET $4
+	`
+
+	rows, err := s.db.QueryContext(ctx, query, status, jobType, limit, offset)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	jobs := make([]models.Job, 0)
+
+	for rows.Next() {
+		var job models.Job
+
+		err := rows.Scan(
+			&job.ID,
+			&job.Name,
+			&job.Type,
+			&job.Payload,
+			&job.Kind,
+			&job.RunAt,
+			&job.Cron,
+			&job.Timezone,
+			&job.NextRunAt,
+			&job.Priority,
+			&job.MaxAttempts,
+			&job.TimeoutSeconds,
+			&job.BackoffBaseSeconds,
+			&job.BackoffMaxSeconds,
+			&job.MisfirePolicy,
+			&job.AllowOverlap,
+			&job.Status,
+			&job.IdempotencyKey,
+			&job.CreatedAt,
+			&job.UpdatedAt,
+		)
+
+		if err != nil {
+			return nil, err
+		}
+
+		jobs = append(jobs, job)
+	}
+
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+
+	return jobs, nil
 }

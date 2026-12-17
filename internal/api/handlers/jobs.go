@@ -6,11 +6,14 @@ import (
 	"errors"
 	"io"
 	"job-scheduler/internal/api/response"
+	"log/slog"
 	"mime"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
+	"uuid"
 
 	jobcron "job-scheduler/internal/cron"
 	"job-scheduler/internal/models"
@@ -300,5 +303,121 @@ func PostJobs(db *sql.DB, allowlist []string) http.HandlerFunc {
 			},
 		})
 
+	}
+}
+
+func GetJob(db *sql.DB) http.HandlerFunc {
+	jobStore := store.New(db)
+	return func(w http.ResponseWriter, r *http.Request) {
+		id, err := uuid.Parse(r.PathValue("id"))
+		if err != nil {
+			response.Error(w, http.StatusBadRequest, "id must be a valid uuid")
+			return
+		}
+		job, err := jobStore.GetJob(r.Context(), id.String())
+		if errors.Is(err, sql.ErrNoRows) {
+			response.Error(w, http.StatusNotFound, "job not found")
+			return
+		}
+
+		if err != nil {
+			response.Error(w, http.StatusInternalServerError, "failed to get job")
+			return
+		}
+
+		response.JSON(w, http.StatusOK, map[string]any{
+			"status": "success",
+			"data":   job,
+		})
+	}
+}
+
+func ListJobs(db *sql.DB) http.HandlerFunc {
+	jobStore := store.New(db)
+
+	return func(w http.ResponseWriter, r *http.Request) {
+		params := r.URL.Query()
+
+		statusFilter := strings.TrimSpace(params.Get("status"))
+		typeFilter := strings.TrimSpace(params.Get("type"))
+
+		switch statusFilter {
+		case "", "ACTIVE", "PAUSED", "COMPLETED", "CANCELLED":
+		default:
+			response.Error(
+				w,
+				http.StatusBadRequest,
+				"invalid status filter",
+			)
+			return
+		}
+
+		switch typeFilter {
+		case "", "shell", "http":
+		default:
+			response.Error(
+				w,
+				http.StatusBadRequest,
+				"type must be shell or http",
+			)
+			return
+		}
+
+		limit := 20
+		offset := 0
+
+		if value := strings.TrimSpace(params.Get("limit")); value != "" {
+			parsed, err := strconv.Atoi(value)
+			if err != nil || parsed < 1 || parsed > 100 {
+				response.Error(
+					w,
+					http.StatusBadRequest,
+					"limit must be an integer between 1 and 100",
+				)
+				return
+			}
+
+			limit = parsed
+		}
+
+		if value := strings.TrimSpace(params.Get("offset")); value != "" {
+			parsed, err := strconv.Atoi(value)
+			if err != nil || parsed < 0 {
+				response.Error(
+					w,
+					http.StatusBadRequest,
+					"offset must be a non-negative integer",
+				)
+				return
+			}
+
+			offset = parsed
+		}
+
+		jobs, err := jobStore.ListJobs(
+			r.Context(),
+			statusFilter,
+			typeFilter,
+			limit,
+			offset,
+		)
+		if err != nil {
+			slog.Error("Failed to list jobs", "error", err)
+
+			response.Error(
+				w,
+				http.StatusInternalServerError,
+				"failed to list jobs",
+			)
+			return
+		}
+		response.JSON(w, http.StatusOK, map[string]any{
+			"status": "success",
+			"data":   jobs,
+			"pagination": map[string]int{
+				"limit":  limit,
+				"offset": offset,
+			},
+		})
 	}
 }
