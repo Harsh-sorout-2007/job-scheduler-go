@@ -13,6 +13,8 @@ import (
 	"unicode/utf8"
 
 	jobcron "job-scheduler/internal/cron"
+	"job-scheduler/internal/models"
+	"job-scheduler/internal/store"
 )
 
 type CreateJobRequest struct {
@@ -34,6 +36,7 @@ type CreateJobRequest struct {
 }
 
 func PostJobs(db *sql.DB, allowlist []string) http.HandlerFunc {
+	jobStore := store.New(db)
 	return func(w http.ResponseWriter, r *http.Request) {
 		defer r.Body.Close()
 
@@ -42,6 +45,23 @@ func PostJobs(db *sql.DB, allowlist []string) http.HandlerFunc {
 		if err != nil || mediaType != "application/json" {
 			response.Error(w, http.StatusUnsupportedMediaType, "Content-Type must be application/json")
 			return
+		}
+
+		key := strings.TrimSpace(r.Header.Get("Idempotency-Key"))
+
+		if utf8.RuneCountInString(key) > 200 {
+			response.Error(
+				w,
+				http.StatusBadRequest,
+				"Idempotency-Key must not exceed 200 characters",
+			)
+			return
+		}
+
+		var idempotencyKey *string
+
+		if key != "" {
+			idempotencyKey = &key
 		}
 
 		req := CreateJobRequest{
@@ -63,19 +83,10 @@ func PostJobs(db *sql.DB, allowlist []string) http.HandlerFunc {
 			var maxBytesError *http.MaxBytesError
 
 			if errors.As(err, &maxBytesError) {
-				response.Error(
-					w,
-					http.StatusRequestEntityTooLarge,
-					"Request body too large",
-				)
+				response.Error(w, http.StatusRequestEntityTooLarge, "Request body too large")
 				return
 			}
-
-			response.Error(
-				w,
-				http.StatusBadRequest,
-				"Invalid JSON body",
-			)
+			response.Error(w, http.StatusBadRequest, "Invalid JSON body")
 			return
 		}
 
@@ -83,11 +94,7 @@ func PostJobs(db *sql.DB, allowlist []string) http.HandlerFunc {
 			var maxBytesError *http.MaxBytesError
 
 			if errors.As(err, &maxBytesError) {
-				response.Error(
-					w,
-					http.StatusRequestEntityTooLarge,
-					"Request body too large",
-				)
+				response.Error(w, http.StatusRequestEntityTooLarge, "Request body too large")
 				return
 			}
 
@@ -233,7 +240,6 @@ func PostJobs(db *sql.DB, allowlist []string) http.HandlerFunc {
 		}
 
 		if req.Kind == "recurring" {
-			req.Cron = strings.TrimSpace(req.Cron)
 
 			next, err := jobcron.NextRun(
 				req.Cron,
@@ -253,51 +259,42 @@ func PostJobs(db *sql.DB, allowlist []string) http.HandlerFunc {
 			cron = &req.Cron
 			nextRunAt = &next
 		}
-		query := `
-   		 INSERT INTO jobs (
-         name, type, payload, kind, run_at,
-         cron, timezone, next_run_at, priority,
-         max_attempts, timeout_seconds,
-         backoff_base_seconds, backoff_max_seconds,
-         misfire_policy, allow_overlap
-    	 )
-    	 VALUES (
-         $1, $2, $3, $4, $5,
-         $6, $7, $8, $9, $10,
-         $11, $12, $13, $14, $15
-    	 )
-    	 RETURNING id
-		`
+		job := models.Job{
+			Name:               req.Name,
+			Type:               req.Type,
+			Payload:            req.Payload,
+			Kind:               req.Kind,
+			RunAt:              runAt,
+			Cron:               cron,
+			Timezone:           timezone,
+			NextRunAt:          nextRunAt,
+			Priority:           req.Priority,
+			MaxAttempts:        req.MaxAttempts,
+			TimeoutSeconds:     req.TimeoutSeconds,
+			BackoffBaseSeconds: int(req.BackoffBaseSeconds),
+			BackoffMaxSeconds:  int(req.BackoffMaxSeconds),
+			MisfirePolicy:      req.MisfirePolicy,
+			AllowOverlap:       req.AllowOverlap,
+			IdempotencyKey:     idempotencyKey,
+		}
 
-		var jobID string
-
-		err = db.QueryRowContext(
-			r.Context(),
-			query,
-			req.Name,
-			req.Type,
-			req.Payload,
-			req.Kind,
-			runAt,
-			cron,
-			timezone,
-			nextRunAt,
-			req.Priority,
-			req.MaxAttempts,
-			req.TimeoutSeconds,
-			req.BackoffBaseSeconds,
-			req.BackoffMaxSeconds,
-			req.MisfirePolicy,
-			req.AllowOverlap,
-		).Scan(&jobID)
+		jobID, created, err := jobStore.CreateJob(r.Context(), job)
 
 		if err != nil {
 			response.Error(w, http.StatusInternalServerError, "Failed to create job")
 			return
 		}
 
-		response.JSON(w, http.StatusCreated, map[string]any{
-			"status": "created",
+		statusCode := http.StatusCreated
+		status := "created"
+
+		if !created {
+			statusCode = http.StatusOK
+			status = "existing"
+		}
+
+		response.JSON(w, statusCode, map[string]any{
+			"status": status,
 			"data": map[string]string{
 				"id": jobID,
 			},
